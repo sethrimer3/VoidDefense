@@ -22,6 +22,7 @@ import {
   type VoidOrganism,
   type WallBlueprint,
 } from "./model.ts";
+import { towerRoofElevation } from "./elevation.ts";
 import { hasDepotRoad } from "./street-routes.ts";
 import { CHUNK_TOWER_DAMAGE_SCALE, type VoidPhysics } from "./physics.ts";
 import type { EvaluatedTech } from "./tech/wallet.ts";
@@ -1352,17 +1353,30 @@ export class VoidCombatManager {
           }
         }
         const vLen = Math.max(0.5, dist(vxSum, vySum));
+        // Its bulbs, tubes and gauge glass burst; the filaments flash out in a warm pop.
+        const roofZ = t.roofBuildingId === undefined ? 0 : towerRoofElevation(world, t, "full");
+        physics.glass.shatterStructure(
+          world.seed,
+          t.uid,
+          cx,
+          cy,
+          3 + roofZ,
+          t.w,
+          t.h,
+          (vxSum / vLen) * 2.5,
+          (vySum / vLen) * 2.5,
+        );
         physics.spawnFallingChunk(
           Math.floor(cx),
           Math.floor(cy),
-          2,
+          2 + roofZ,
           (vxSum / vLen) * 3.5,
           (vySum / vLen) * 3.5,
           0,
           t.w,
           t.h,
-          spec.color,
-          "#242c3a",
+          "#3a2c20",
+          "#ff7a1a",
           "void",
         );
         this.removeTower(world, t.uid, voidField);

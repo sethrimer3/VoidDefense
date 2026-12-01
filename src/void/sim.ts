@@ -60,6 +60,11 @@ export class VoidSim {
     collapses: 0,
     cellsConsumed: 0,
     unitsLost: 0,
+    /** Structures whose glass shattered, with the latest burst's position and footprint area. */
+    glassShatters: 0,
+    glassX: 0,
+    glassY: 0,
+    glassSize: 0,
     lastIncomeAmount: 0,
     /** Pre-allocated collapse burst ring buffer (`collapseCount` active entries). */
     collapseList: Array.from({ length: 8 }, () => ({ x: 0, y: 0, size: 0 })),
@@ -387,6 +392,15 @@ export class VoidSim {
       this.sfxEvents.pelletsHit++;
       this.sfxEvents.hitX = samplePelletX;
       this.sfxEvents.hitY = samplePelletY;
+    }
+    const glass = this.physics.glass;
+    if (glass.bursts > 0) {
+      this.sfxEvents.glassShatters += glass.bursts;
+      this.sfxEvents.glassX = glass.burstX;
+      this.sfxEvents.glassY = glass.burstY;
+      this.sfxEvents.glassSize = Math.max(this.sfxEvents.glassSize, glass.burstSize);
+      glass.bursts = 0;
+      glass.burstSize = 0;
     }
     if (this.combat.agents.length < prevAgents) {
       this.sfxEvents.unitsLost++;

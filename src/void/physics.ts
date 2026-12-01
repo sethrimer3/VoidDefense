@@ -5,6 +5,7 @@ import { CORRUPTION_REACH, PIXEL_AREA, pixels } from "./config.ts";
 
 import { dist } from "../exact.ts";
 import { ARCH_PALETTES, FLOORS_PER_PIXEL } from "./elevation.ts";
+import { GlassShardPool } from "./glass-shards.ts";
 import { hash01, ORTHO } from "./grid.ts";
 import {
   CellMaterial,
@@ -237,6 +238,8 @@ export class VoidPhysics {
   maxChunks = MAX_DEBRIS_CHUNKS_DESKTOP;
   private fusionBins = new Int32Array(0);
   readonly shockwaves: ShockwaveEffect[] = [];
+  /** Bulb glass, filament sparks and window glass thrown by destroyed structures and collapsing columns. */
+  readonly glass = new GlassShardPool();
   readonly recentCellLosses: {
     cellIdx: number;
     material: CellMaterialId;
@@ -670,6 +673,10 @@ export class VoidPhysics {
               const outX = cx - bCenterX;
               const outY = cy - bCenterY;
               const outD = Math.max(1, dist(outX, outY));
+              // A falling column's windows burst outward in a few glints of glass.
+              if (hash01(world.seed, 948, this.supportTick, c) < 0.4) {
+                this.glass.shatterWindow(world.seed, this.supportTick * 65537 + c, cx, cy, z0, outX, outY);
+              }
               const spd = 2.0 + hash01(world.seed, 945, this.supportTick, c) * 3.5;
               this.spawnFallingChunk(
                 cx,
@@ -1277,6 +1284,8 @@ export class VoidPhysics {
         ch.active = false;
       }
     }
+
+    this.glass.step(world, dt);
 
     // Advance pooled 1-px dust puffs
     for (let i = 0; i < this.dustPuffs.length; i++) {

@@ -32,6 +32,7 @@ import { availableCurrencies, totalEarnedSparks } from "./tech/wallet.ts";
 import { STREET_LEVEL_TOWERS, STRIKE_SPECS, TOWER_SPECS, canMountOnRoof, ROOFTOP_RANGE_MULT } from "./towers.ts";
 import { roofCellUnderPointer } from "./elevation.ts";
 import { TowerMenuController, type TowerMenuTarget } from "./tower-menu.ts";
+import { forEachTowerSpritePixel, TOWER_SPRITES } from "./tower-sprites.ts";
 import { installScrollArrows } from "../ui/scroll-arrows.ts";
 
 export type VoidTab = "battle" | "network" | "operations" | "map";
@@ -49,85 +50,32 @@ function paintCardIcon(canvas: HTMLCanvasElement, kind: string): void {
   c.lineWidth = 1;
   c.strokeRect(1.5, 1.5, 17, 17);
 
+  // Structures show their own electric-brass sprite, scaled up by whole pixels, with a warm glow.
+  if (kind in TOWER_SPECS) {
+    const type = kind as TowerTypeId;
+    const spec = TOWER_SPECS[type];
+    const sprite = TOWER_SPRITES[type];
+    // Roof and raised parts only (no south wall), at the largest whole-pixel scale that fits 18 px.
+    const raised = Math.min(type === "lanternBearer" ? 4 : sprite.over, Math.max(0, 9 - spec.h));
+    const rows = raised + spec.h;
+    const scale = Math.max(1, Math.floor(18 / Math.max(spec.w, rows)));
+    const ox = Math.floor((20 - spec.w * scale) / 2);
+    const oy = Math.floor((20 - rows * scale) / 2) + raised * scale;
+    const state = { tick: 0, uid: 0, fired: false, fill: 0.75, venting: false, reduceEffects: true };
+    const shown = (dy: number): boolean => dy >= -raised && dy < spec.h;
+    c.fillStyle = "rgba(255, 140, 48, 0.18)";
+    forEachTowerSpritePixel(type, spec.color, spec.w, spec.h, 0, state, (dx, dy, _color, light) => {
+      if (light === "emit" && shown(dy)) c.fillRect(ox + dx * scale - 1, oy + dy * scale - 1, scale + 2, scale + 2);
+    });
+    forEachTowerSpritePixel(type, spec.color, spec.w, spec.h, 0, state, (dx, dy, color) => {
+      if (!shown(dy)) return;
+      c.fillStyle = color;
+      c.fillRect(ox + dx * scale, oy + dy * scale, scale, scale);
+    });
+    return;
+  }
+
   switch (kind) {
-    case "matterCannon":
-      c.fillStyle = "#526075";
-      c.fillRect(4, 11, 12, 5);
-      c.fillStyle = "#ff9e38";
-      c.fillRect(6, 6, 8, 6);
-      c.fillStyle = "#ffd166";
-      c.fillRect(8, 3, 4, 4);
-      break;
-    case "repairDepot":
-      c.fillStyle = "#3d526b";
-      c.fillRect(4, 5, 12, 11);
-      c.fillStyle = "#ffd15c";
-      c.fillRect(9, 6, 2, 8);
-      c.fillRect(6, 9, 8, 2);
-      break;
-    case "infantryBarracks":
-      c.fillStyle = "#4a3228";
-      c.fillRect(4, 9, 12, 7);
-      c.fillStyle = "#ff7b24";
-      c.fillRect(5, 5, 3, 5);
-      c.fillRect(9, 4, 3, 6);
-      c.fillRect(13, 5, 3, 5);
-      break;
-    case "constructorHub":
-      c.fillStyle = "#48586e";
-      c.fillRect(4, 12, 12, 4);
-      c.fillStyle = "#ffbe3b";
-      c.fillRect(6, 4, 2, 9);
-      c.fillRect(6, 4, 9, 2);
-      c.fillStyle = "#48e5ff";
-      c.fillRect(13, 7, 3, 3);
-      break;
-    case "shieldProjector":
-      c.strokeStyle = "#48e5ff";
-      c.lineWidth = 1.5;
-      c.beginPath();
-      c.arc(10, 10, 6, 0, Math.PI * 2);
-      c.stroke();
-      c.fillStyle = "#7afcff";
-      c.fillRect(8, 8, 4, 4);
-      break;
-    case "wallSerpent":
-      c.fillStyle = "#48e5ff";
-      c.fillRect(4, 13, 4, 3);
-      c.fillRect(7, 9, 4, 4);
-      c.fillRect(10, 5, 5, 4);
-      c.fillStyle = "#ffd166";
-      c.fillRect(13, 4, 3, 3);
-      break;
-    case "deliveryDepot":
-      c.fillStyle = "#8f4829";
-      c.fillRect(3, 5, 14, 11);
-      c.fillStyle = "#f49b48";
-      c.fillRect(4, 6, 12, 3);
-      c.fillRect(4, 11, 12, 2);
-      c.fillStyle = "#fff0bc";
-      c.fillRect(7, 14, 6, 2);
-      break;
-    case "gravityAnchor":
-      c.fillStyle = "#6c88ff";
-      c.fillRect(7, 4, 6, 12);
-      c.fillStyle = "#b8c8ff";
-      c.fillRect(4, 8, 12, 4);
-      break;
-    case "rocketTeam":
-      c.fillStyle = "#ff6b2b";
-      c.fillRect(8, 4, 4, 9);
-      c.fillStyle = "#ffd166";
-      c.fillRect(6, 13, 8, 3);
-      break;
-    case "heavyMechBay":
-      c.fillStyle = "#ff9e30";
-      c.fillRect(5, 4, 10, 10);
-      c.fillStyle = "#263244";
-      c.fillRect(7, 6, 6, 5);
-      c.fillStyle = "#48e5ff";
-      c.fillRect(8, 7, 4, 2);
-      break;
     case "blueprint":
       c.strokeStyle = "#ffbe3b";
       c.lineWidth = 1.5;
@@ -2115,6 +2063,9 @@ export class VoidApp {
       if (ev.cellsConsumed > 0) {
         this.soundEngine.playSfx("voidConsume", 1, this.spatialAt(ev.consumeX, ev.consumeY));
       }
+      if (ev.glassShatters > 0) {
+        this.soundEngine.playGlassShatter(ev.glassSize, this.spatialAt(ev.glassX, ev.glassY));
+      }
       if (ev.unitsLost > 0) {
         this.soundEngine.playSfx("unitDeath", 1, this.spatialAt(ev.deathX, ev.deathY));
       }
@@ -2135,6 +2086,8 @@ export class VoidApp {
       ev.impactCount = 0;
       ev.cellsConsumed = 0;
       ev.unitsLost = 0;
+      ev.glassShatters = 0;
+      ev.glassSize = 0;
       ev.lastIncomeAmount = 0;
       this.renderer.draw(
         this.sim,

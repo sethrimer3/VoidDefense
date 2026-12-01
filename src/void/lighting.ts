@@ -2547,7 +2547,10 @@ export class LightingEngine {
       const dz = light.z - wz;
       const falloff = 1 - Math.sqrt(d2) * light.invRadius;
       const fPow = light.falloffPower === 3 ? falloff * falloff * falloff : falloff * falloff;
-      const attenuation = fPow / (1 + dz * dz * 0.035);
+      // A tower sprite takes only a faint rim from neighbouring tower lamps, so clustered structures keep
+      // their dark gunmetal and brass and their own glass does the glowing.
+      const towerRim = skipOwnTowerLight && light.sourceTower >= 0 ? 0.28 : 1;
+      const attenuation = (fPow * towerRim) / (1 + dz * dz * 0.035);
       let visible = 1;
       if (light.castsShadows && d2 > 1) {
         const cache = screenY < 0 ? undefined : light.shadowCache;

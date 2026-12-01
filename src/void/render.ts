@@ -96,7 +96,8 @@ import { deliveryCarPose, depotLinks, laneOffset, tripHeading, type DeliveryRout
 import { streetFireFlicker } from "./street-fires.ts";
 import type { VoidSim } from "./sim.ts";
 import { STRIKE_SPECS, TOWER_SPECS, canMountOnRoof, footprintBuilding, towerRange } from "./towers.ts";
-import { forEachTowerSpritePixel } from "./tower-sprites.ts";
+import { forEachTowerSpritePixel, TOWER_HALO_ALPHA } from "./tower-sprites.ts";
+import { GlassKind, type GlassShard, glassShardColor } from "./glass-shards.ts";
 import type { VoidWorld } from "./world.ts";
 
 export { findStreetPath, type StreetBfsScratch } from "./street-routes.ts";
@@ -670,6 +671,95 @@ export class VoidRenderer {
 
   /** Paints deterministic slanted whole-pixel rain droplets (1–2 per 16x16 tile) and tiny impact splash pixels,
    * shaded by nearby point lights and neon halos so raindrops glint softly near bright fixtures. */
+  /** Additive warm halo one and two pixels around a tower's self-lit pixels (`px` holds dx, dy pairs). */
+  private paintTowerHalo(ctx: CanvasRenderingContext2D, x0: number, y0: number, px: readonly number[], scale: number): void {
+    if (px.length === 0) return;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (let i = 0; i < px.length; i += 2) {
+      minX = Math.min(minX, px[i]);
+      maxX = Math.max(maxX, px[i]);
+      minY = Math.min(minY, px[i + 1]);
+      maxY = Math.max(maxY, px[i + 1]);
+    }
+    const gw = maxX - minX + 5;
+    const gh = maxY - minY + 5;
+    const dist = new Uint8Array(gw * gh).fill(9);
+    for (let i = 0; i < px.length; i += 2) {
+      const cx = px[i] - minX + 2;
+      const cy = px[i + 1] - minY + 2;
+      dist[cy * gw + cx] = 0;
+      for (let oy = -2; oy <= 2; oy++) {
+        for (let ox = -2; ox <= 2; ox++) {
+          const d = Math.max(Math.abs(ox), Math.abs(oy));
+          // Round the outer ring's corners off.
+          if (d === 2 && Math.abs(ox) === 2 && Math.abs(oy) === 2) continue;
+          const j = (cy + oy) * gw + cx + ox;
+          if (d < dist[j]) dist[j] = d;
+        }
+      }
+    }
+    const prev = ctx.globalCompositeOperation;
+    ctx.globalCompositeOperation = "lighter";
+    for (let ring = 1; ring <= 2; ring++) {
+      ctx.fillStyle = `rgba(255, 140, 48, ${(TOWER_HALO_ALPHA[ring - 1] * scale).toFixed(3)})`;
+      for (let gy = 0; gy < gh; gy++) {
+        for (let gx = 0; gx < gw; gx++) {
+          if (dist[gy * gw + gx] === ring) ctx.fillRect(x0 + minX - 2 + gx, y0 + minY - 2 + gy, 1, 1);
+        }
+      }
+    }
+    ctx.globalCompositeOperation = prev;
+  }
+
+  /** Whole-pixel glass shards: a soft ground shadow under airborne pieces, a trailing ember behind
+   * filament sparks, and glints as tumbling glass turns toward the viewer. */
+  private paintGlassShards(
+    ctx: CanvasRenderingContext2D,
+    shards: readonly GlassShard[],
+    w: number,
+    h: number,
+  ): void {
+    for (let i = 0; i < shards.length; i++) {
+      const s = shards[i];
+      if (!s.active) continue;
+      const color = glassShardColor(s, this.reduceEffects);
+      if (!color) continue;
+      const sx = Math.round(s.x);
+      const sy = Math.round(s.y - s.z);
+      if (sx < 0 || sx >= w || sy < 0 || sy >= h) continue;
+      if (s.kind === GlassKind.flash) {
+        // Shrinking diamond of light with a dimmer rim.
+        const r = Math.max(0, Math.round(s.spin * (1 - s.age / s.maxAge)));
+        for (let dy = -r; dy <= r; dy++) {
+          const span = r - Math.abs(dy);
+          ctx.fillStyle = Math.abs(dy) === r ? "rgba(255, 122, 26, 0.55)" : color;
+          ctx.fillRect(sx - span, sy + dy, span * 2 + 1, 1);
+        }
+        continue;
+      }
+      if (s.z > 0.6 && !s.sinking && s.kind !== GlassKind.spark) {
+        const gy = Math.round(s.y);
+        if (gy !== sy && gy >= 0 && gy < h) {
+          ctx.fillStyle = "rgba(6, 4, 3, 0.32)";
+          ctx.fillRect(sx, gy, 1, 1);
+        }
+      }
+      if (s.kind === GlassKind.spark && !this.reduceEffects) {
+        const tx = Math.round(s.x - s.vx * 0.045);
+        const ty = Math.round(s.y - s.z - (s.vy - s.vz) * 0.045);
+        if ((tx !== sx || ty !== sy) && tx >= 0 && tx < w && ty >= 0 && ty < h) {
+          ctx.fillStyle = "rgba(255, 106, 16, 0.55)";
+          ctx.fillRect(tx, ty, 1, 1);
+        }
+      }
+      ctx.fillStyle = color;
+      ctx.fillRect(sx, sy, 1, 1);
+    }
+  }
+
   private paintRainPass(
     rawScene: CanvasRenderingContext2D,
     world: VoidWorld,
@@ -2902,6 +2992,9 @@ export class VoidRenderer {
     const tElev =
       this.buildingHeight === "flat" ? 0 : this.buildingHeight === "low" ? 1 : TOWER_ELEVATION_PX;
 
+    // Edison glass and neon on the towers spill a whole-pixel warm halo, strongest at night.
+    const towerGlowPx: number[] = [];
+    const towerGlowScale = Math.min(1.35, Math.max(0.35, activePreset.neonIntensity * 0.7 + 0.12));
     const drawTower = (t: (typeof combat.towers)[number]): void => {
       const spec = TOWER_SPECS[t.type];
       // Rooftop turrets stand on their roof's raised surface; street structures on the ground.
@@ -2943,10 +3036,13 @@ export class VoidRenderer {
           fill: siphon ? Math.min(1, siphon.stored / Math.max(1, siphon.maxStorage)) : 0,
           venting: siphon?.phase === "venting",
           reduceEffects: this.reduceEffects,
+          damage: t.maxHp > 0 ? Math.max(0, 1 - t.hp / t.maxHp) : 0,
         },
         (dx, dy, color, light) => {
           let style = color;
-          if (light !== "emit") {
+          if (light === "emit") {
+            towerGlowPx.push(dx, dy);
+          } else {
             const key = light + color;
             const cached = litCache.get(key);
             if (cached) style = cached;
@@ -2959,6 +3055,8 @@ export class VoidRenderer {
           rawScene.fillRect(t.x + dx, topY + dy, 1, 1);
         },
       );
+      this.paintTowerHalo(rawScene, t.x, topY, towerGlowPx, towerGlowScale);
+      towerGlowPx.length = 0;
 
       if (t.uid === selectedTowerUid) {
         c.strokeStyle = "#ffbe3b";
@@ -3192,6 +3290,7 @@ export class VoidRenderer {
         }
       }
     }
+    this.paintGlassShards(rawScene, physics.glass.shards, w, h);
 
     // Re-draw any tower or agent whose footprint bottom is south of an overlapping northern building's
     // footprint bottom so southern units stand in front of northern building facades.

@@ -113,6 +113,7 @@ export class VoidSoundEngine {
 
   private lastSfxAt = new Map<VoidSfxCue, number>();
   private lastImpactAt = 0;
+  private lastGlassAt = 0;
   private lastAnimalSoundAt = 0;
   private activeVoices = 0;
   private readonly maxVoices = 12;
@@ -1028,6 +1029,40 @@ export class VoidSoundEngine {
 
     this.playToneLayer(g, "sine", 95 * jitter, 38, 0.14, 0.14 * weight, 0, pan, 0.25, true);
     this.playNoiseBurst(g, 420 * jitter, 1.3, 0.08, 0.09 * weight, 0, pan, 0.2, false);
+  }
+
+  /**
+   * A structure's glass bursting: an electric pop as the filaments blow, a bright crack of glass, then a
+   * scatter of high pings as shards land and skitter. `size` is the structure's footprint area in pixels.
+   */
+  playGlassShatter(size: number, spatial?: SpatialParams): void {
+    if (!soundOn()) return;
+    const nowMs = nowMillis();
+    if (nowMs - this.lastGlassAt < 110) return;
+    if (this.activeVoices >= this.maxVoices - 2) return;
+
+    const g = this.ensureReady();
+    if (!g) return;
+    this.lastGlassAt = nowMs;
+
+    const pan = spatial ? spatial.pan : 0;
+    const distGain = spatial ? spatial.distGain : 1;
+    const mag = clamp(size / 36, 0.4, 1.4);
+    const gain = clamp(mag * distGain, 0.1, 1.2);
+
+    // 1. Filament pop: a short falling square zap.
+    this.playToneLayer(g, "square", 1800, 240, 0.05, 0.05 * gain, 0, pan, 0.12);
+    // 2. The glass breaks: a bright, wide noise crack.
+    this.playNoiseBurst(g, 5200, 0.9, 0.07 + mag * 0.03, 0.12 * gain, 0.005, pan, 0.3);
+    this.playNoiseBurst(g, 2600, 1.6, 0.05, 0.06 * gain, 0.01, pan, 0.2);
+    // 3. Shards landing: a few high sine pings, scattered in time and across the stereo field.
+    const pings = Math.min(6, 3 + Math.round(mag * 2));
+    for (let i = 0; i < pings; i++) {
+      const delay = 0.06 + i * (0.045 + this.rand() * 0.07);
+      const f = 3200 + this.rand() * 3800;
+      const pPan = clamp(pan + (this.rand() - 0.5) * 0.4, -0.8, 0.8);
+      this.playToneLayer(g, "sine", f, f * 0.97, 0.06 + this.rand() * 0.05, (0.028 + this.rand() * 0.02) * gain, delay, pPan, 0.35);
+    }
   }
 
   /** Distinct tower firing voices grouped by weapon family. */
