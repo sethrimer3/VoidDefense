@@ -55,20 +55,19 @@ function paintCardIcon(canvas: HTMLCanvasElement, kind: string): void {
     const type = kind as TowerTypeId;
     const spec = TOWER_SPECS[type];
     const sprite = TOWER_SPRITES[type];
-    // Roof and raised parts only (no south wall), at the largest whole-pixel scale that fits 18 px.
-    const raised = Math.min(type === "lanternBearer" ? 4 : sprite.over, Math.max(0, 9 - spec.h));
+    // The whole picture without its south wall, at the largest whole-pixel scale that fits 18 px.
+    const raised = type === "lanternBearer" ? 6 : sprite.over;
     const rows = raised + spec.h;
-    const scale = Math.max(1, Math.floor(18 / Math.max(spec.w, rows)));
-    const ox = Math.floor((20 - spec.w * scale) / 2);
+    const cols = spec.w + 2 * sprite.pad;
+    const scale = Math.max(1, Math.floor(18 / Math.max(cols, rows)));
+    const ox = Math.floor((20 - cols * scale) / 2) + sprite.pad * scale;
     const oy = Math.floor((20 - rows * scale) / 2) + raised * scale;
     const state = { tick: 0, uid: 0, fired: false, fill: 0.75, venting: false, reduceEffects: true };
-    const shown = (dy: number): boolean => dy >= -raised && dy < spec.h;
-    c.fillStyle = "rgba(255, 140, 48, 0.18)";
+    c.fillStyle = "rgba(255, 140, 48, 0.2)";
     forEachTowerSpritePixel(type, spec.color, spec.w, spec.h, 0, state, (dx, dy, _color, light) => {
-      if (light === "emit" && shown(dy)) c.fillRect(ox + dx * scale - 1, oy + dy * scale - 1, scale + 2, scale + 2);
+      if (light === "emit") c.fillRect(ox + dx * scale - 1, oy + dy * scale - 1, scale + 2, scale + 2);
     });
     forEachTowerSpritePixel(type, spec.color, spec.w, spec.h, 0, state, (dx, dy, color) => {
-      if (!shown(dy)) return;
       c.fillStyle = color;
       c.fillRect(ox + dx * scale, oy + dy * scale, scale, scale);
     });

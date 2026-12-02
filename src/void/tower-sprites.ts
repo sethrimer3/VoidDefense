@@ -1,8 +1,12 @@
 /**
- * Whole-pixel tower sprites in the Resistance's electric-brass style: dark riveted iron chassis, brass
- * and copper fittings, wound coils, and Edison-bulb glass and neon tubes that burn a warm orange.
- * Each structure is a hand-drawn pixel grid (its roof, any parts that rise above it, and its two-pixel
- * south wall). Pure data plus a pixel walker; the renderer lights each pixel and haloes the self-lit ones.
+ * Whole-pixel tower sprites in the Resistance's electric-brass style: dark gunmetal machines with
+ * brass and copper fittings, wound coils, and Edison-bulb glass and neon tubes that burn a warm orange.
+ *
+ * Each structure is one hand-drawn picture standing on its footprint: tall parts rise above the roof's
+ * north edge (`over` rows), the base covers the footprint (`h` rows) and the south wall shows below it
+ * (`face`, two rows). Pictures are `pad` pixels wider than the footprint on each side, so the machines
+ * read bigger than the ground they take. Pure data plus a pixel walker; the renderer lights each pixel
+ * and haloes the self-lit ones.
  */
 import type { TowerTypeId } from "./model.ts";
 
@@ -10,9 +14,11 @@ import type { TowerTypeId } from "./model.ts";
 export type TowerPixelLight = "top" | "front" | "emit";
 
 export type TowerSprite = {
-  /** Rows drawn above the roof's north edge (barrels, masts, bulbs, coils). */
+  /** Rows drawn above the roof's north edge (pylons, barrels, masts, domes, jibs). */
   over: number;
-  /** `over + h` rows of `w` characters; `.` is transparent. */
+  /** Columns the picture overhangs the footprint on each side. */
+  pad: number;
+  /** `over + h` rows of `w + 2 * pad` characters; `.` is transparent. */
   top: readonly string[];
   /** The south wall, top row first; `h`-elevation towers show both rows, low elevation only the first. */
   face: readonly [string, string];
@@ -32,14 +38,15 @@ export type TowerSpriteState = {
   damage?: number;
 };
 
-/** The electric-brass palette. Lower-case metals take the light; glass and neon glow on their own. */
+/** The electric-brass palette. Metals take the light; glass and neon glow on their own. */
 const BASE: Record<string, readonly [string, TowerPixelLight]> = {
-  // Gunmetal chassis: soot outline, shadowed right edge, plate, and the lit left and top edges.
+  // Gunmetal: soot outline, shadowed edge, plate, lit edge and highlight.
   k: ["#0b0a0c", "top"],
   i: ["#17161a", "top"],
   d: ["#24232a", "top"],
   m: ["#3b3940", "top"],
-  // Brass and copper fittings.
+  n: ["#5c5864", "top"],
+  // Brass and copper.
   q: ["#6b4a1f", "top"],
   u: ["#b8862f", "top"],
   U: ["#f0c060", "top"],
@@ -56,120 +63,325 @@ const BASE: Record<string, readonly [string, TowerPixelLight]> = {
   w: ["#fff1c4", "emit"],
 };
 
+/*
+ * Live letters: M muzzle flash, L Edison filament, A Tesla arc, R dynamo rotor (sweeps round the
+ * centre of its R cells), F reservoir glass (fills from the bottom), Q dial (a hand steps backwards
+ * round the Q cells), P pulsing eye, H heartbeat filament.
+ */
 export const TOWER_SPRITES: Record<TowerTypeId, TowerSprite> = {
-  // Power generator: a dynamo whose rotor sweeps around a white-hot core, arcing between brass terminals.
+  // Power generator: a dynamo drum with a spinning rotor, arcing between two tall brass pylons.
   deliveryDepot: {
-    over: 2,
-    top: ["..AA..", ".U..U.", "kuUuqk", "mRRRRi", "mRwwRi", "mRwwRi", "mRRRRi", "kiiiik"],
-    face: ["dOooOd", "kiddik"],
-  },
-  // Plasma land thrower: a copper-coiled barrel over an Edison chamber on a brass socket.
-  matterCannon: {
-    over: 3,
-    top: ["..MM..", "..Xx..", "..mi..", "kmUuik", "mkyYki", "myLwyi", "myLLyi", "mkuqki", "kiiiik"],
-    face: ["dxOOxd", "kiddik"],
-  },
-  // Repair workshop: a neon cross on a gunmetal plate, with a soot-black stack.
-  repairDepot: {
-    over: 2,
-    top: ["....m.", "....d.", "kmmmdk", "mdoOdi", "moOwOi", "moOOoi", "mdoOdi", "kiiiik"],
-    face: ["dqyyqd", "kiddik"],
-  },
-  // Barracks: lamplit bunk windows and a beacon bulb on a brass mast.
-  infantryBarracks: {
-    over: 3,
-    top: ["....L.", "....u.", "....q.", "kmmmqk", "mddddi", "mydydi", "mddddi", "mdydyi", "kiiiik"],
-    face: ["dmyymd", "kiOOik"],
-  },
-  // Constructor crane: a brass jib with a hook lamp over a hazard-striped neon pad.
-  constructorHub: {
-    over: 3,
-    top: ["UUuuq.", "u...k.", "u...L.", "uXkXkX", "kmmmdX", "XmOOdk", "kmOOdX", "Xddddk", "kXkXkX"],
-    face: ["dxddxd", "kiyyik"],
-  },
-  // Barrier projector: a Tesla glass dome on a copper-wound collar, spitting arcs.
-  shieldProjector: {
-    over: 3,
-    top: [".A..A.", "..yY..", ".yYwy.", "kyYLyk", "mqyyqi", "mUxxUi", "mxOOxi", "mdxxdi", "kiiiik"],
-    face: ["dxOOxd", "kiddik"],
-  },
-  // Wall serpent bay: a neon serpent coiled in a gunmetal pen, its head glowing.
-  wallSerpent: {
-    over: 0,
-    top: ["kmmmmk", "moooOi", "mkkkoi", "moYkoi", "moooOi", "kiiiik"],
-    face: ["dxddxd", "kiOOik"],
-  },
-  // Gravity anchor: a horseshoe electromagnet, copper windings and a glowing field between its poles.
-  gravityAnchor: {
-    over: 2,
-    top: ["..UU..", ".U..q.", "kxXXxk", "xXkkxx", "xXeexx", "xXooxx", "UuwwuU", "kiiiik"],
-    face: ["dqOOqd", "kiddik"],
-  },
-  // Rocket battery: twin copper-nosed rockets on a neon launch band.
-  rocketTeam: {
-    over: 2,
-    top: [".X..X.", ".m..m.", "kmddmk", "kmddmi", "oOMMOo", "dmddmi", "dyddyi", "kiiiik"],
-    face: ["dxddxd", "kiOOik"],
-  },
-  // Heavy mech bay: a hangar around an arc reactor, with Edison lamps on its corner posts.
-  heavyMechBay: {
-    over: 3,
+    over: 6,
+    pad: 1,
     top: [
-      "L......L",
-      "u......u",
-      "q......q",
-      "kUmmmmUk",
-      "mddddddi",
-      "mdkxxkdi",
-      "mdxLwxdi",
-      "mdxwLxdi",
-      "mdkxxkdi",
-      "mdoOOodi",
+      ".U....U.",
+      ".u.AA.u.",
+      ".q.AA.q.",
+      ".qkkkkq.",
+      "kmnnnnik",
+      "mnRRRRdi",
+      "mRRwwRRi",
+      "mRRwwRRi",
+      "mnRRRRdi",
+      "kddddddk",
+      "kUuuuuqk",
+      "kdoOOodk",
+    ],
+    face: ["dxooooxd", "kiiiiiik"],
+  },
+  // Plasma land thrower: a copper-coiled barrel raised over a glowing Edison chamber.
+  matterCannon: {
+    over: 6,
+    pad: 1,
+    top: [
+      "...MM...",
+      "...Xx...",
+      "...mi...",
+      "...Xx...",
+      "..nmdi..",
+      "..XXxx..",
+      ".kqUuqk.",
+      "kmyYYyik",
+      "myLwwLyi",
+      "myYLLYyi",
+      "kmyyyyik",
+      "kqUuuuqk",
+    ],
+    face: ["dxoOOoxd", "kiiiiiik"],
+  },
+  // Repair workshop: a sawtooth-roofed shop under a neon cross sign, with a smoking stack.
+  repairDepot: {
+    over: 6,
+    pad: 1,
+    top: [
+      "..o...n.",
+      ".oOo..m.",
+      "..o...d.",
+      "..u..kdk",
+      "kmnnnnik",
+      "mnikmnik",
+      "mUuuuuqi",
+      "mdyddydi",
+      "mdyddydi",
+      "mmmmmmmi",
+      "mqXXXXqi",
       "kiiiiiik",
     ],
-    face: ["dxoddoxd", "kiyyyyik"],
+    face: ["dqyyyyqd", "kiiiiiik"],
   },
-  // Void siphon: a glass tank under a brass valve, filling with drawn-off pressure.
+  // Barracks: a domed bunker with lamplit firing slits, sandbags, and a beacon on its radio mast.
+  infantryBarracks: {
+    over: 6,
+    pad: 1,
+    top: [
+      "......L.",
+      "......u.",
+      ".....Aq.",
+      "......q.",
+      ".kmnnmqk",
+      "kmnmmmdk",
+      "mnddddik",
+      "mdyydyyi",
+      "mddddddi",
+      "mdyydyyi",
+      "mxXxXxXi",
+      "kiiiiiik",
+    ],
+    face: ["dmOyyOmd", "kiiiiiik"],
+  },
+  // Constructor crane: a lattice mast and brass jib with a hook lamp over a hazard-striped neon pad.
+  constructorHub: {
+    over: 6,
+    pad: 1,
+    top: [
+      "UUUUUUU.",
+      "u.....k.",
+      "uk....k.",
+      "u.....k.",
+      "uk...kLk",
+      "u.....q.",
+      "uXkXkXkX",
+      "Xmddddik",
+      "kmdOOdiX",
+      "XmdOOdik",
+      "kmddddiX",
+      "XkXkXkXk",
+    ],
+    face: ["dxdyydxd", "kiiiiiik"],
+  },
+  // Barrier projector: a great Tesla glass sphere on a copper-wound tower, spitting arcs.
+  shieldProjector: {
+    over: 6,
+    pad: 1,
+    top: [
+      "A.yYYy.A",
+      ".yYwwYy.",
+      ".yYLLYy.",
+      "A.yyyy.A",
+      "...UU...",
+      "..XxxX..",
+      ".kXxxXk.",
+      "kmXxxXik",
+      "mnUuuqdi",
+      "mdxOOxdi",
+      "mdxxxxdi",
+      "kiiiiiik",
+    ],
+    face: ["dxOOOOxd", "kiiiiiik"],
+  },
+  // Wall serpent bay: a neon serpent rears its glowing head out of its coiled pen.
+  wallSerpent: {
+    over: 6,
+    pad: 1,
+    top: [
+      "..kook..",
+      ".koYYok.",
+      ".kooook.",
+      "...oo...",
+      "....oo..",
+      "...oo...",
+      "kmmoommk",
+      "mOooooOi",
+      "mokkkkoi",
+      "mokOOkoi",
+      "mOooooOi",
+      "kiiiiiik",
+    ],
+    face: ["dxddddxd", "kiOOOOik"],
+  },
+  // Gravity anchor: an upright horseshoe electromagnet, the field blazing between its brass poles.
+  gravityAnchor: {
+    over: 6,
+    pad: 1,
+    top: [
+      "UU....UU",
+      "xX.ee.xX",
+      "xX.oo.xX",
+      "xXeyyexX",
+      "xX.oo.xX",
+      ".xXXXXx.",
+      "kqUUUUqk",
+      "mnmmmmdi",
+      "mdkkkkdi",
+      "mdeoOedi",
+      "mddddddi",
+      "kiiiiiik",
+    ],
+    face: ["dqOOOOqd", "kiiiiiik"],
+  },
+  // Rocket battery: three copper-nosed rockets standing in a brass gantry.
+  rocketTeam: {
+    over: 6,
+    pad: 1,
+    top: [
+      "...Xx...",
+      "...mi...",
+      ".XxmiXx.",
+      ".mimimi.",
+      ".mioOmi.",
+      ".mimimi.",
+      "kUuuuuqk",
+      "mMdMdMdi",
+      "mddddddi",
+      "mxXxXxXi",
+      "mdyddydi",
+      "kiiiiiik",
+    ],
+    face: ["dxOOOOxd", "kiiiiiik"],
+  },
+  // Heavy mech bay: an arched hangar around an arc reactor, with Edison lamps on tall corner posts.
+  heavyMechBay: {
+    over: 6,
+    pad: 1,
+    top: [
+      "L........L",
+      "u...kk...u",
+      "u.kmnnmk.u",
+      "ukmnnnndku",
+      "kmnnnnnnik",
+      "mnnmmmmddi",
+      "mUuuuuuuqi",
+      "mdkkkkkkdi",
+      "mdkxLLxkdi",
+      "mdkxwwxkdi",
+      "mdkkkkkkdi",
+      "mdoOOOOodi",
+      "mddddddddi",
+      "kiiiiiiiik",
+    ],
+    face: ["dxoyyyyoxd", "kiiiiiiiik"],
+  },
+  // Void siphon: a tall glass tank under a brass valve wheel, filling with drawn-off pressure.
   voidSiphon: {
-    over: 1,
-    top: [".uq.", "kUqk", "mFFi", "mFFi", "kiik"],
-    face: ["dxxd", "kOOk"],
+    over: 4,
+    pad: 1,
+    top: [
+      "..UU..",
+      "..qq..",
+      ".kmmk.",
+      ".mFFi.",
+      "kmFFik",
+      "kmFFik",
+      "kxXXxk",
+      "kiiiik",
+    ],
+    face: ["dxOOxd", "kiiiik"],
   },
-  // Boundary prism: a tall glass column of neon light in a brass clamp.
+  // Boundary prism: a tall glass obelisk of neon light held in brass clamps.
   boundaryPrism: {
-    over: 3,
-    top: [".yy.", ".Yo.", ".Yo.", "uYoi", "qYoi", "qyei", "kiik"],
-    face: ["dOOd", "kiik"],
+    over: 4,
+    pad: 1,
+    top: [
+      "..Yy..",
+      "..Yo..",
+      ".uYoq.",
+      "..Yo..",
+      ".kYoi.",
+      ".uYoq.",
+      ".mYei.",
+      "kqUUqk",
+    ],
+    face: ["dmOOmd", "kiiiik"],
   },
-  // Chrono cannon: a brass pocket-watch dial whose hand ticks backwards.
+  // Chrono cannon: a standing brass pocket watch whose hand ticks backwards.
   chronoCannon: {
-    over: 1,
-    top: [".UU.", "kUUk", "UQQq", "UQQq", "kqqk"],
-    face: ["dyyd", "kiik"],
+    over: 4,
+    pad: 1,
+    top: [
+      "..UU..",
+      "..qq..",
+      ".kUUk.",
+      "kUddUk",
+      "UdQQdq",
+      "UdQQdq",
+      "kUddqk",
+      ".kqqk.",
+    ],
+    face: ["kdyydk", "kiiiik"],
   },
-  // Beacon drone post: a neon landing pad (the drone bulb hovers above it).
+  // Beacon drone post: a neon landing pad; its bulb drone hovers above it.
   lanternBearer: {
-    over: 0,
-    top: ["kmmk", "mOoi", "moOi", "kiik"],
-    face: ["dyyd", "kiik"],
+    over: 4,
+    pad: 1,
+    top: [
+      "......",
+      "......",
+      "......",
+      "......",
+      "kmnnik",
+      "mOooOi",
+      "moOOoi",
+      "kiiiik",
+    ],
+    face: ["dyyyyd", "kiiiik"],
   },
-  // Seamwalker post: a stitched seam of neon in a gunmetal frame.
+  // Seamwalker post: a tall needle trailing a stitched thread of neon.
   seamwalker: {
-    over: 1,
-    top: [".u..", "kmmk", "mOki", "mkOi", "kiik"],
-    face: ["dxxd", "kOOk"],
+    over: 4,
+    pad: 1,
+    top: [
+      "...n..",
+      "...m..",
+      ".O.m..",
+      "..Om..",
+      "kmOmik",
+      "mOkOdi",
+      "mkOkOi",
+      "kiiiik",
+    ],
+    face: ["dxOOxd", "kiiiik"],
   },
-  // Echo mine: a squat brass charge with a pulsing glass eye.
+  // Echo mine: a squat spiked dome with a pulsing glass eye and a whip antenna.
   echoMine: {
-    over: 0,
-    top: ["kqqk", "qPPi", "qPPi", "kiik"],
-    face: ["dood", "kiik"],
+    over: 4,
+    pad: 1,
+    top: [
+      "......",
+      "..U...",
+      "..q...",
+      ".kmnk.",
+      "kmPPik",
+      "mnPPdi",
+      "XkmdkX",
+      "kiiiik",
+    ],
+    face: ["kdoodk", "kiiiik"],
   },
   // Countervoid heart: a great Edison bulb on a brass socket, its filament beating.
   countervoidHeart: {
-    over: 3,
-    top: [".yy.", "yYwy", "yLLy", "yHHy", "kUUk", "mxxi", "kiik"],
-    face: ["dOOd", "kiik"],
+    over: 4,
+    pad: 1,
+    top: [
+      ".yYYy.",
+      "yYwwYy",
+      "yYLLYy",
+      "yyHHyy",
+      ".yHHy.",
+      ".kUUk.",
+      ".mxxi.",
+      "kqUUqk",
+    ],
+    face: ["dmOOmd", "kiiiik"],
   },
 };
 
@@ -182,23 +394,61 @@ function flick(a: number, b: number, c: number, d: number): number {
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 
-/** Clockwise interior cells of a 4x4 dial, used for the Chrono Cannon's backward-ticking hand. */
-const DIAL = [
-  [1, 1],
-  [2, 1],
-  [2, 2],
-  [1, 2],
-] as const;
+/** Per-sprite layout of the live letters, derived once from the picture. */
+type LiveLayout = {
+  rotorX: number;
+  rotorY: number;
+  /** `col,row` of each F cell -> fill order (bottom row first, left to right). */
+  fill: Map<number, number>;
+  fillCells: number;
+  /** `col,row` of each Q cell -> clockwise position round the dial. */
+  dial: Map<number, number>;
+  dialCells: number;
+};
 
-/** A pixel that is not drawn this frame (a resting arc). */
-const NONE = null;
+const layouts = new Map<TowerTypeId, LiveLayout>();
+
+function cellKey(col: number, row: number): number {
+  return row * 64 + col;
+}
+
+function layoutOf(type: TowerTypeId): LiveLayout {
+  const cached = layouts.get(type);
+  if (cached) return cached;
+  const rows = TOWER_SPRITES[type].top;
+  const cells = (letter: string): [number, number][] => {
+    const out: [number, number][] = [];
+    rows.forEach((row, r) => {
+      for (let c = 0; c < row.length; c++) if (row[c] === letter) out.push([c, r]);
+    });
+    return out;
+  };
+  const rotor = [...cells("R"), ...cells("w")];
+  const rotorX = rotor.length ? rotor.reduce((s, p) => s + p[0], 0) / rotor.length : 0;
+  const rotorY = rotor.length ? rotor.reduce((s, p) => s + p[1], 0) / rotor.length : 0;
+  const fills = cells("F").sort((a, b) => b[1] - a[1] || a[0] - b[0]);
+  const dials = cells("Q");
+  const dx = dials.reduce((s, p) => s + p[0], 0) / Math.max(1, dials.length);
+  const dy = dials.reduce((s, p) => s + p[1], 0) / Math.max(1, dials.length);
+  // Clockwise from the top-left cell (screen y points down).
+  dials.sort((a, b) => Math.atan2(a[1] - dy, a[0] - dx) - Math.atan2(b[1] - dy, b[0] - dx));
+  const layout: LiveLayout = {
+    rotorX,
+    rotorY,
+    fill: new Map(fills.map((p, i) => [cellKey(p[0], p[1]), i])),
+    fillCells: fills.length,
+    dial: new Map(dials.map((p, i) => [cellKey(p[0], p[1]), i])),
+    dialCells: dials.length,
+  };
+  layouts.set(type, layout);
+  return layout;
+}
 
 function liveColor(
   key: string,
   col: number,
   row: number,
-  w: number,
-  h: number,
+  layout: LiveLayout | null,
   state: TowerSpriteState,
 ): readonly [string, TowerPixelLight] | null {
   const damage = state.damage ?? 0;
@@ -214,36 +464,38 @@ function liveColor(
       return v > 0.82 ? ["#fff1c4", "emit"] : v < 0.18 ? ["#ffb347", "emit"] : ["#ffd27a", "emit"];
     }
     case "A": {
-      // Tesla arc: crackles on and off between electrodes; damaged gear spits more.
-      if (state.reduceEffects) return NONE;
+      // Tesla arc: crackles on and off between electrodes; damaged or firing gear spits more.
+      if (state.reduceEffects) return null;
       const v = flick(state.uid, Math.floor(state.tick / 2), col, row + 97);
       const rate = 0.32 + damage * 0.3 + (state.fired ? 0.25 : 0);
-      if (v >= rate) return NONE;
+      if (v >= rate) return null;
       return v < rate * 0.4 ? ["#fff1c4", "emit"] : ["#ffb347", "emit"];
     }
     case "R": {
-      // Dynamo rotor: a bright vane sweeps around the roof centre, trailing warm light.
-      const cx = (w - 1) * 0.5;
-      const cy = (h - 1) * 0.5;
-      const angle = Math.atan2(row - cy, col - cx);
+      // Dynamo rotor: a bright vane sweeps round the rotor centre, trailing warm light.
+      if (!layout) return ["#24232a", "top"];
+      const angle = Math.atan2(row - layout.rotorY, col - layout.rotorX);
       const turn = state.reduceEffects ? 0 : state.tick * 0.22 + state.uid;
       let diff = (angle - turn) % (Math.PI * 2);
       if (diff < 0) diff += Math.PI * 2;
-      if (diff < 0.8) return ["#fff1c4", "emit"];
-      if (diff < 1.8) return ["#ff9a2e", "emit"];
-      if (diff > Math.PI * 2 - 0.5) return ["#ff6a10", "emit"];
+      if (diff < 0.7) return ["#fff1c4", "emit"];
+      if (diff < 1.6) return ["#ff9a2e", "emit"];
+      if (diff > Math.PI * 2 - 0.45) return ["#ff6a10", "emit"];
       return ["#24232a", "top"];
     }
     case "F": {
-      // Reservoir fills bottom row first, left to right.
-      const order = (2 - row) * 2 + (col - 1);
-      if (state.fill * 4 > order + 0.05) return [state.venting ? "#fff1c4" : "#ff9a2e", "emit"];
+      // Reservoir glass fills bottom row first.
+      const order = layout?.fill.get(cellKey(col, row)) ?? 0;
+      const cells = layout?.fillCells ?? 1;
+      if (state.fill * cells > order + 0.05) return [state.venting ? "#fff1c4" : "#ff9a2e", "emit"];
       return ["#2b2420", "top"];
     }
     case "Q": {
+      // Watch dial: the lit hand steps backwards round the face.
+      const cells = layout?.dialCells ?? 1;
       const step = state.reduceEffects ? 0 : Math.floor(state.tick / 15);
-      const hand = DIAL[(4 - (step % 4)) % 4];
-      return hand[0] === col && hand[1] === row ? ["#fff1c4", "emit"] : ["#2a2016", "top"];
+      const hand = (cells - (step % cells)) % cells;
+      return layout?.dial.get(cellKey(col, row)) === hand ? ["#fff1c4", "emit"] : ["#2a2016", "top"];
     }
     case "P": {
       const pulse = state.reduceEffects ? 0.65 : 0.45 + 0.55 * Math.abs(Math.sin(state.tick * 0.12 + state.uid));
@@ -259,55 +511,67 @@ function liveColor(
   }
 }
 
+/** The beacon drone: a brass-capped Edison bulb with rotor arms, as rows over its 4-wide pad. */
+const BEACON_DRONE = ["m.Uq.i", "..yy..", ".yYwy.", ".yLLy.", "..yy.."] as const;
+
 /**
- * Visits every opaque pixel of a tower sprite. `dy` is relative to the roof's north row (negative
- * above it, `h..h+faceRows-1` for the south wall). `accent` is the tower's spec colour, kept for
- * callers; the electric-brass sprites draw from their own warm palette.
+ * Visits every opaque pixel of a tower sprite. `dx` is relative to the footprint's west column
+ * (negative on the overhang), `dy` to the roof's north row (negative above it, `h..h+faceRows-1` for
+ * the south wall). `accent` is the tower's spec colour, kept for callers; the sprites draw from
+ * their own warm palette.
  */
 export function forEachTowerSpritePixel(
   type: TowerTypeId,
   _accent: string,
-  w: number,
+  _w: number,
   h: number,
   faceRows: number,
   state: TowerSpriteState,
   visit: (dx: number, dy: number, color: string, light: TowerPixelLight) => void,
 ): void {
   const sprite = TOWER_SPRITES[type];
+  const layout = layoutOf(type);
   const rows = sprite.top;
   for (let r = 0; r < rows.length; r++) {
     const row = rows[r];
     const dy = r - sprite.over;
-    for (let dx = 0; dx < w && dx < row.length; dx++) {
-      const key = row[dx];
+    for (let c = 0; c < row.length; c++) {
+      const key = row[c];
       if (key === ".") continue;
-      const lit = liveColor(key, dx, dy, w, h, state);
-      if (lit) visit(dx, dy, lit[0], lit[1]);
+      const lit = liveColor(key, c, r, layout, state);
+      if (lit) visit(c - sprite.pad, dy, lit[0], lit[1]);
     }
   }
   for (let f = 0; f < faceRows && f < 2; f++) {
     const row = sprite.face[f];
-    for (let dx = 0; dx < w && dx < row.length; dx++) {
-      const key = row[dx];
+    for (let c = 0; c < row.length; c++) {
+      const key = row[c];
       if (key === ".") continue;
-      const lit = liveColor(key, dx, h + f, w, h, state);
-      if (lit) visit(dx, h + f, lit[0], lit[1] === "top" ? "front" : lit[1]);
+      const lit = liveColor(key, c, rows.length + f, null, state);
+      if (lit) visit(c - sprite.pad, h + f, lit[0], lit[1] === "top" ? "front" : lit[1]);
     }
   }
   // Animated parts that float above the roof.
   if (type === "lanternBearer") {
-    // The beacon drone: a brass-capped Edison bulb bobbing over its pad.
     const bob = state.reduceEffects ? 0 : Math.round((Math.sin(state.tick * 0.08 + state.uid) + 1) * 0.5);
-    const cx = Math.floor((w - 2) / 2);
-    visit(cx, -4 - bob, "#9c6b28", "top");
-    visit(cx + 1, -4 - bob, "#5e3d1c", "top");
-    visit(cx, -3 - bob, "#ffd27a", "emit");
-    visit(cx + 1, -3 - bob, "#fff1c4", "emit");
-    visit(cx, -2 - bob, "#ffb347", "emit");
-    visit(cx + 1, -2 - bob, "#ff9a2e", "emit");
+    const spin = state.reduceEffects ? 0 : Math.floor(state.tick / 3) & 1;
+    for (let r = 0; r < BEACON_DRONE.length; r++) {
+      const row = BEACON_DRONE[r];
+      for (let c = 0; c < row.length; c++) {
+        let key = row[c];
+        if (key === ".") continue;
+        // Rotor arms blink between their two tips.
+        if (r === 0 && (c === 0 || c === 5) && (c === 0) === (spin === 1)) continue;
+        if (key === "i") key = "m";
+        const lit = liveColor(key, c, r + 40, null, state);
+        if (lit) visit(c - sprite.pad, r - 6 - bob, lit[0], lit[1]);
+      }
+    }
   } else if (type === "voidSiphon" && state.venting) {
     const plume = state.reduceEffects ? 2 : 2 + Math.round((Math.sin(state.tick * 0.35) + 1) * 0.5);
-    for (let i = 2; i <= plume + 1; i++) visit(Math.floor(w / 2) - (i & 1), -i, i === plume + 1 ? "#fff1c4" : "#ffb347", "emit");
+    for (let i = 1; i <= plume; i++) {
+      visit(1 - (i & 1), -sprite.over - i, i === plume ? "#fff1c4" : "#ffb347", "emit");
+    }
   }
 }
 

@@ -1360,7 +1360,7 @@ export class VoidCombatManager {
           t.uid,
           cx,
           cy,
-          3 + roofZ,
+          5 + roofZ,
           t.w,
           t.h,
           (vxSum / vLen) * 2.5,
