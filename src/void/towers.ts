@@ -1844,6 +1844,8 @@ export class VoidCombatManager {
               x1: target.x,
               y1: target.y,
               ttl: 0.16,
+              life: 0.16,
+              style: "stitch",
               color: "#f29d38",
             });
           }
@@ -2039,6 +2041,8 @@ export class VoidCombatManager {
             x1: beamTargetX,
             y1: beamTargetY,
             ttl: isRocketeer ? 0.09 : 0.06,
+            life: isRocketeer ? 0.09 : 0.06,
+            style: isMech ? "beam" : isRocketeer ? "rocket" : "arc",
             color: isMech ? "#ffaa33" : isRocketeer ? "#ff4f38" : "#ff6b2b",
             energy: true,
           });

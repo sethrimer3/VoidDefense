@@ -69,6 +69,7 @@ import {
   type Civilian,
   type DebrisFragment,
   type FallingChunk,
+  type LaserBeam,
   LandCover,
   type MetroBuilding,
   type PlacedTower,
@@ -97,6 +98,7 @@ import { streetFireFlicker } from "./street-fires.ts";
 import type { VoidSim } from "./sim.ts";
 import { STRIKE_SPECS, TOWER_SPECS, canMountOnRoof, footprintBuilding, towerRange } from "./towers.ts";
 import { forEachTowerSpritePixel, TOWER_HALO_ALPHA } from "./tower-sprites.ts";
+import { forEachUnitPixel } from "./unit-sprites.ts";
 import { GlassKind, type GlassShard, glassShardColor } from "./glass-shards.ts";
 import type { VoidWorld } from "./world.ts";
 
@@ -671,6 +673,155 @@ export class VoidRenderer {
 
   /** Paints deterministic slanted whole-pixel rain droplets (1–2 per 16x16 tile) and tiny impact splash pixels,
    * shaded by nearby point lights and neon halos so raindrops glint softly near bright fixtures. */
+  /** Whole-pixel unit shots, drawn from their muzzle to their target and fading over their life. */
+  private paintShots(ctx: CanvasRenderingContext2D, shots: readonly LaserBeam[], tick: number): void {
+    const px = (x: number, y: number, color: string): void => {
+      ctx.fillStyle = color;
+      ctx.fillRect(x, y, 1, 1);
+    };
+    for (let si = 0; si < shots.length; si++) {
+      const b = shots[si];
+      const style = b.style ?? "arc";
+      const age = b.life ? Math.max(0, Math.min(1, 1 - b.ttl / b.life)) : 0.3;
+      // Start at the weapon's muzzle on the unit sprite (rifle, launch tube, arm cannon, needle).
+      const x1 = Math.round(b.x1);
+      const y1 = Math.round(b.y1);
+      const face = x1 < Math.round(b.x0) ? -1 : 1;
+      const muzzleX = style === "rocket" ? 3 : style === "stitch" ? 0 : 2;
+      const x0 = Math.round(b.x0) + face * muzzleX;
+      const y0 = Math.round(b.y0) - (style === "arc" || style === "stitch" ? 1 : 2);
+      const dx = x1 - x0;
+      const dy = y1 - y0;
+      const steps = Math.max(Math.abs(dx), Math.abs(dy));
+      // Perpendicular unit step for jitter and beam width.
+      const perpX = Math.abs(dy) > Math.abs(dx) ? 1 : 0;
+      const perpY = perpX ? 0 : 1;
+      const seed = (x0 * 73856093) ^ (y0 * 19349663) ^ (tick * 83492791);
+      const core = age < 0.5 ? "#fff1c4" : "#ffd27a";
+      const rim = style === "rocket" ? "#ff6a10" : "#ff9a2e";
+      const prev = ctx.globalCompositeOperation;
+      if (style === "beam") {
+        // Thick plasma beam: white-hot core, orange sheath and a soft additive glow.
+        ctx.globalCompositeOperation = "lighter";
+        ctx.fillStyle = `rgba(255, 120, 30, ${(0.32 * (1 - age)).toFixed(3)})`;
+        for (let i = 0; i <= steps; i++) {
+          const x = Math.round(x0 + (dx * i) / Math.max(1, steps));
+          const y = Math.round(y0 + (dy * i) / Math.max(1, steps));
+          ctx.fillRect(x - perpX * 2, y - perpY * 2, 1, 1);
+          ctx.fillRect(x + perpX * 2, y + perpY * 2, 1, 1);
+        }
+        ctx.globalCompositeOperation = prev;
+        for (let i = 0; i <= steps; i++) {
+          const x = Math.round(x0 + (dx * i) / Math.max(1, steps));
+          const y = Math.round(y0 + (dy * i) / Math.max(1, steps));
+          px(x - perpX, y - perpY, rim);
+          px(x + perpX, y + perpY, rim);
+          px(x, y, core);
+        }
+      } else if (style === "rocket") {
+        // Rocket streak: a smoke trail of grey puffs behind a white-hot head that has reached the target.
+        for (let i = 0; i <= steps; i++) {
+          const x = Math.round(x0 + (dx * i) / Math.max(1, steps));
+          const y = Math.round(y0 + (dy * i) / Math.max(1, steps));
+          const fromHead = steps - i;
+          if (fromHead <= 1) px(x, y, core);
+          else if (fromHead <= 3) px(x, y, "#ffb347");
+          else if (((i + tick) & 1) === 0) px(x, y, age < 0.5 ? "#5c5864" : "#3b3940");
+        }
+      } else if (style === "stitch") {
+        // Neon stitch: marching dashes of thread.
+        for (let i = 0; i <= steps; i++) {
+          if (((i + (tick >> 1)) % 3) === 2) continue;
+          const x = Math.round(x0 + (dx * i) / Math.max(1, steps));
+          const y = Math.round(y0 + (dy * i) / Math.max(1, steps));
+          px(x, y, i % 3 === 0 ? "#ffd27a" : "#ff9a2e");
+        }
+      } else {
+        // Arc bolt: electricity that kinks sideways every few pixels, with one short fork.
+        let off = 0;
+        const fork = 2 + (((seed >>> 3) & 7) % Math.max(1, steps - 2));
+        ctx.globalCompositeOperation = "lighter";
+        ctx.fillStyle = `rgba(255, 130, 40, ${(0.3 * (1 - age)).toFixed(3)})`;
+        for (let i = 0; i <= steps; i++) {
+          const x = Math.round(x0 + (dx * i) / Math.max(1, steps));
+          const y = Math.round(y0 + (dy * i) / Math.max(1, steps));
+          ctx.fillRect(x - perpX, y - perpY, 1, 1);
+          ctx.fillRect(x + perpX, y + perpY, 1, 1);
+        }
+        ctx.globalCompositeOperation = prev;
+        for (let i = 0; i <= steps; i++) {
+          if (i > 0 && i < steps - 1 && i % 3 === 0) {
+            const r = (seed >>> (i % 24)) & 3;
+            off = r === 0 ? -1 : r === 1 ? 1 : 0;
+          }
+          if (i >= steps - 1) off = 0;
+          const x = Math.round(x0 + (dx * i) / Math.max(1, steps)) + perpX * off;
+          const y = Math.round(y0 + (dy * i) / Math.max(1, steps)) + perpY * off;
+          px(x, y, i % 4 === 1 ? rim : core);
+          if (i === fork && steps > 5) {
+            const side = off >= 0 ? 1 : -1;
+            px(x + perpX * side * 1 + Math.sign(dx), y + perpY * side * 1 + Math.sign(dy), rim);
+            px(x + perpX * side * 2 + Math.sign(dx), y + perpY * side * 2 + Math.sign(dy), "#ff6a10");
+          }
+        }
+      }
+      // Muzzle flash: a white-hot pixel with a forward tongue, gone by mid-life.
+      if (age < 0.5) {
+        px(x0, y0, "#fff1c4");
+        px(x0 + face, y0, "#ffb347");
+      }
+      // Impact: a bright cross while fresh, then two sparks kicked outward.
+      if (age < 0.45) {
+        px(x1, y1, "#ffffff");
+        px(x1 - 1, y1, "#ffb347");
+        px(x1 + 1, y1, "#ffb347");
+        px(x1, y1 - 1, "#ffb347");
+      } else {
+        const reach = style === "rocket" ? 2 + Math.round(age * 2) : 1 + Math.round(age);
+        px(x1, y1, "#ffd27a");
+        px(x1 - face * reach, y1 - reach, "#ff9a2e");
+        px(x1 + face, y1 - reach + 1, "#b8400c");
+      }
+    }
+  }
+
+  /** Last drawn position, facing and stride of each unit, for walk frames and facing. */
+  private readonly unitTrack = new Map<number, { x: number; y: number; left: boolean; walked: number; seen: number }>();
+  private unitFrame = 0;
+
+  /** Facing (toward its shot, else its travel), heading and walk frame of a unit this frame. */
+  private unitMotion(
+    a: { id: number; x: number; y: number },
+    lasers: readonly { x0: number; y0: number; x1: number }[],
+  ): { left: boolean; step: number; dirX: number; dirY: number } {
+    let t = this.unitTrack.get(a.id);
+    if (!t) {
+      t = { x: a.x, y: a.y, left: (a.id & 1) === 1, walked: 0, seen: this.unitFrame };
+      this.unitTrack.set(a.id, t);
+    }
+    const mx = a.x - t.x;
+    const my = a.y - t.y;
+    const moved = Math.hypot(mx, my);
+    if (moved > 0.02) {
+      t.walked += moved;
+      if (Math.abs(mx) > 0.01) t.left = mx < 0;
+    }
+    for (let i = 0; i < lasers.length; i++) {
+      const l = lasers[i];
+      if (l.x0 === a.x && l.y0 === a.y) {
+        t.left = l.x1 < a.x;
+        break;
+      }
+    }
+    const len = Math.max(0.001, moved);
+    const dirX = moved > 0.02 ? mx / len : t.left ? -1 : 1;
+    const dirY = moved > 0.02 ? my / len : 0;
+    t.x = a.x;
+    t.y = a.y;
+    t.seen = this.unitFrame;
+    return { left: t.left, step: moved > 0.02 ? 1 + (Math.floor(t.walked * 1.5) & 1) : 0, dirX, dirY };
+  }
+
   /** Additive warm halo one and two pixels around a tower's self-lit pixels (`px` holds dx, dy pairs). */
   private paintTowerHalo(ctx: CanvasRenderingContext2D, x0: number, y0: number, px: readonly number[], scale: number): void {
     if (px.length === 0) return;
@@ -3080,6 +3231,10 @@ export class VoidRenderer {
       }
     };
 
+    this.unitFrame++;
+    if ((this.unitFrame & 127) === 0) {
+      for (const [id, t] of this.unitTrack) if (this.unitFrame - t.seen > 120) this.unitTrack.delete(id);
+    }
     const drawAgent = (a: (typeof combat.agents)[number]): void => {
       const ax = Math.floor(a.x);
       const ay = Math.floor(a.y);
@@ -3106,43 +3261,8 @@ export class VoidRenderer {
         rawScene.fillStyle = "rgba(8, 10, 16, 0.34)";
         rawScene.fillRect(ax + 1, ay + 1, 1, 1);
       }
-      if (a.kind === "rifleman") {
-        rawScene.fillStyle = "rgba(10, 12, 16, 0.65)";
-        rawScene.fillRect(ax, ay + 1, 1, 1);
-        rawScene.fillStyle = body("#ff8b33");
-        rawScene.fillRect(ax, ay, 1, 1);
-        rawScene.fillStyle = head("#ffe4b5");
-        rawScene.fillRect(ax, ay - 1, 1, 1);
-      } else if (a.kind === "rocketeer") {
-        rawScene.fillStyle = "rgba(10, 12, 16, 0.65)";
-        rawScene.fillRect(ax, ay + 1, 1, 1);
-        rawScene.fillStyle = body("#ff4f38");
-        rawScene.fillRect(ax, ay, 1, 1);
-        rawScene.fillStyle = head("#ffd15c");
-        rawScene.fillRect(ax, ay - 1, 1, 1);
-      } else if (a.kind === "engineer") {
-        rawScene.fillStyle = "rgba(10, 12, 16, 0.65)";
-        rawScene.fillRect(ax, ay + 1, 1, 1);
-        rawScene.fillStyle = head(a.carryingMatter > 0 ? "#48e5ff" : "#ffd15c");
-        rawScene.fillRect(ax, ay - 1, 1, 1);
-        rawScene.fillStyle = body("#d9822b");
-        rawScene.fillRect(ax, ay, 1, 1);
-      } else if (a.kind === "heavyMech") {
-        rawScene.fillStyle = body("#161b24");
-        rawScene.fillRect(ax - 1, ay, 2, 2);
-        rawScene.fillStyle = head("#ff9e30");
-        rawScene.fillRect(ax - 1, ay - 1, 2, 2);
-        rawScene.fillStyle = head("#7afcff");
-        rawScene.fillRect(ax, ay - 1, 1, 1);
-      } else if (a.kind === "wallSerpent") {
-        c.fillStyle = body("#0c1420");
-        c.fillRect(a.x - 1.1, a.y - 1.1, 2.2, 2.2);
-        c.fillStyle = body("#48e5ff");
-        c.fillRect(a.x - 0.9, a.y - 0.9, 1.8, 1.8);
-        c.fillStyle = body("#ffd166");
-        c.fillRect(a.x - 0.4, a.y - 0.4, 0.8, 0.8);
-      } else if (a.kind === "lanternBearer") {
-        // Warm safe-ground footprint halo + tall carried lantern
+      if (a.kind === "lanternBearer") {
+        // Warm safe-ground footprint halo around the beacon bearer.
         const haloR = a.coverageRadius ?? pixels(2 + sim.tech.lanternRadiusBonus);
         c.strokeStyle = "rgba(255, 214, 112, 0.36)";
         c.lineWidth = 0.25;
@@ -3151,28 +3271,49 @@ export class VoidRenderer {
         c.stroke();
         c.fillStyle = "rgba(255, 200, 92, 0.10)";
         c.fill();
-        c.fillStyle = body("#593e22");
-        c.fillRect(ax, ay, 1, 1);
-        c.fillStyle = head("#ffe599");
-        c.fillRect(ax, ay - 1, 1, 1);
-      } else if (a.kind === "seamwalker") {
-        c.fillStyle = body("#3e2f52");
-        c.fillRect(ax, ay, 1, 1);
-        c.fillStyle = head("#f29d38");
-        c.fillRect(ax, ay - 1, 1, 1);
-      } else if (a.kind === "jetpack") {
-        // Ground shadow if over land, airborne silhouette offset upward
+      }
+      const motion = this.unitMotion(a, combat.lasers);
+      if (a.kind === "wallSerpent") {
+        // Neon coils trailing back along its path, dimming toward the tail.
+        for (let i = 4; i >= 1; i--) {
+          const tx = Math.round(a.x - motion.dirX * i * 1.4);
+          const ty = Math.round(a.y - motion.dirY * i * 1.4);
+          rawScene.fillStyle = i & 1 ? "#ff6a10" : "#b8400c";
+          rawScene.fillRect(tx, ty, 1, 1);
+          if (i < 3) {
+            rawScene.fillStyle = "#24232a";
+            rawScene.fillRect(tx + (motion.dirY > 0 ? 1 : -1) * (i & 1), ty + 1, 1, 1);
+          }
+        }
+      }
+      const cooldown = a.kind === "heavyMech" ? 0.45 : a.kind === "rocketeer" ? 0.85 : 0.55;
+      forEachUnitPixel(
+        a.kind,
+        {
+          left: motion.left,
+          step: motion.step,
+          fired: a.cooldown > cooldown - 0.12,
+          carrying: a.carryingMatter > 0,
+          tick: sim.tick,
+          id: a.id,
+          reduceEffects: this.reduceEffects,
+        },
+        (dx, dy, color, light) => {
+          if (light === "emit") {
+            rawScene.fillStyle = color;
+          } else {
+            rawScene.fillStyle = dy <= -2 ? head(color) : body(color);
+          }
+          rawScene.fillRect(ax + dx, ay + dy, 1, 1);
+        },
+      );
+      if (a.layer === "air") {
+        // Ground shadow under the hovering trooper.
         const gIdx = world.grid.inBounds(ax, ay) ? world.grid.index(ax, ay) : -1;
         if (gIdx >= 0 && world.material[gIdx] !== CellMaterial.VOID) {
-          c.fillStyle = "rgba(0, 0, 0, 0.45)";
-          c.fillRect(a.x - 0.5, a.y + 0.4, 1.0, 0.4);
+          rawScene.fillStyle = "rgba(0, 0, 0, 0.45)";
+          rawScene.fillRect(ax - 1, ay + 1, 3, 1);
         }
-        const flyY = a.y - 1.6;
-        c.fillStyle = head("#6ad8ff");
-        c.fillRect(a.x - 0.6, flyY - 0.5, 1.2, 1.0);
-        c.fillStyle = body("#ff9a3c");
-        c.fillRect(a.x - 0.65, flyY + 0.45, 0.45, 0.55);
-        c.fillRect(a.x + 0.2, flyY + 0.45, 0.45, 0.55);
       }
     };
 
@@ -3540,28 +3681,8 @@ export class VoidRenderer {
       }
     }
 
-    // 13. Draw riflemen & mech laser beams with muzzle & impact flashes
-    for (const b of combat.lasers) {
-      c.strokeStyle = b.color;
-      c.lineWidth = 0.55;
-      c.beginPath();
-      c.moveTo(b.x0, b.y0);
-      c.lineTo(b.x1, b.y1);
-      c.stroke();
-
-      c.strokeStyle = "#fff3b0";
-      c.lineWidth = 0.22;
-      c.beginPath();
-      c.moveTo(b.x0, b.y0);
-      c.lineTo(b.x1, b.y1);
-      c.stroke();
-
-      // Impact spark at target
-      c.fillStyle = "#ffbe3b";
-      c.fillRect(b.x1 - 0.55, b.y1 - 0.55, 1.1, 1.1);
-      c.fillStyle = "#ffffff";
-      c.fillRect(b.x1 - 0.25, b.y1 - 0.25, 0.5, 0.5);
-    }
+    // 13. Unit shots: crackling arc bolts, plasma beams, rocket streaks and neon stitches, with muzzle and impact flashes.
+    this.paintShots(rawScene, combat.lasers, sim.tick);
 
     lap("shots");
 

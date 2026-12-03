@@ -396,6 +396,10 @@ export type LaserBeam = {
   x1: number;
   y1: number;
   ttl: number;
+  /** Starting `ttl`, so the renderer can fade the shot. */
+  life?: number;
+  /** How the shot is drawn: a crackling arc bolt, a thick plasma beam, a rocket streak or a neon stitch. */
+  style?: "arc" | "beam" | "rocket" | "stitch";
   color: string;
 };
 
